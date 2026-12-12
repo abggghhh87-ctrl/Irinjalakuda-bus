@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Irinjalakuda bus timings</title>
+<meta name="claude:search" content="A bus timing finder for Irinjalakuda. Search by any stop, or from one place to another, see times and whether a bus runs today, and submit new timings for approval.">
+<link href="https://fonts.googleapis.com/css2?family=Anek+Latin:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3fa;--card:#fff;--ink:#132238;--mute:#56657a;--blue:#1450a3;--on:#fff;--sign:#ffc21a;--line:#cbd7e8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d1624;--card:#172338;--ink:#eaf0fa;--mute:#9fb0c9;--blue:#6ea8ff;--on:#08101c;--line:#2d3f5c}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1624;--card:#172338;--ink:#eaf0fa;--mute:#9fb0c9;--blue:#6ea8ff;--on:#08101c;--line:#2d3f5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Anek Latin',system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1{background:var(--sign);color:#132238;font-size:1.6rem;font-weight:800;text-align:center;margin:0 0 1rem;padding:.7rem;border:3px solid #132238;border-radius:.4rem}
+h2{font-size:1.2rem;margin:1.5rem 0 .5rem}
+label{display:block;font-weight:600;margin:.5rem 0 0}
+input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:.4rem;padding:.55rem}
+button{font:inherit;font-weight:600;background:var(--blue);color:var(--on);border:0;border-radius:.4rem;padding:.6rem 1rem;margin:.6rem .4rem 0 0;cursor:pointer}
+button.alt{background:none;color:var(--blue);border:1px solid var(--blue)}
+.bus{background:var(--card);border-left:6px solid var(--blue);border-radius:.3rem;padding:.7rem;margin:.6rem 0}
+.bus strong{font-size:1.1rem}
+ol{list-style:none;margin:.4rem 0 0;padding:0}
+li{display:flex;gap:.8rem;border-left:2px solid var(--line);padding-left:.7rem}
+li b{min-width:5rem;font-variant-numeric:tabular-nums}
+li.hit{border-color:var(--sign);font-weight:800}
+small,.note{color:var(--mute)}
+nav{display:flex;gap:.4rem}
+nav a{flex:1;text-align:center;font-weight:600;padding:.6rem;border:1px solid var(--blue);border-radius:.4rem;color:var(--blue);text-decoration:none}
+nav a[aria-current]{background:var(--blue);color:var(--on)}
+</style>
+</head>
+<body>
+<main>
+<h1>Irinjalakuda bus timings</h1>
+<nav><a href="#find" id="tab-find">Find a bus</a><a href="#add" id="tab-add">Add a bus</a></nav>
+<section id="find">
+<label for="from">From (or any stop on the route)</label>
+<input id="from" list="places" placeholder="Irinjalakuda">
+<label for="to">To (optional)</label>
+<input id="to" list="places">
+<label for="after">Leaving after (optional)</label>
+<input id="after" type="time">
+<datalist id="places"></datalist>
+<button class="alt" id="swap">Swap from and to</button>
+<p class="note" id="status">Loading timings…</p>
+<div id="results"></div>
+</section>
+<section id="add" hidden>
+
+<h2>Add a bus timing</h2>
+<label for="name">Bus name</label>
+<input id="name" maxlength="60">
+<label for="days">Runs on</label>
+<select id="days"><option>Every day</option><option>Monday to Saturday</option><option>Sunday only</option></select>
+<label for="stops">Stops in order: time, then place. Leave a blank line between trips</label>
+<textarea id="stops" rows="5" maxlength="6000" placeholder="07:30 Irinjalakuda&#10;07:50 Next stop&#10;08:30 Last stop"></textarea>
+<button id="trip" class="alt">Add another trip</button>
+<button id="send">Save bus</button><button id="cancel" class="alt" hidden>Cancel editing</button>
+<p class="note" id="msg" role="status"></p>
+</section>
+</main>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyCj8I4MUubiv0c9JVYQtt7bo8dHtVtrKeI",
+  authDomain: "irinjalakuda-bus.firebaseapp.com",
+  projectId: "irinjalakuda-bus",
+  storageBucket: "irinjalakuda-bus.firebasestorage.app",
+  messagingSenderId: "402478303658",
+  appId: "1:402478303658:web:eefd587125fbbd7a98c3d3"
+};
+window.claude={use:async n=>{
+  if(firebaseConfig.projectId==='PASTE')return null;
+  if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
+  if(n==='db')return firebase.firestore();
+  return{canEdit:async()=>false,id:async()=>{try{return(await firebase.auth().signInAnonymously()).user.uid}catch(e){return''}}};
+}};
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+let db=null,buses=[],loaded=false,owner=false,editing='';
+function edit(b){editing=b?b.id:'';$('name').value=b?b.name:'';$('days').value=b?b.days:'Every day';$('stops').value=b?list(b).map((s,i,a)=>(i&&s.n!==a[i-1].n?'\n':'')+s.time+' '+s.place).join('\n'):'';$('send').textContent=b?'Save changes':'Save bus';$('cancel').hidden=!b;$('msg').textContent=b?'Editing '+b.name:''}
+const norm=s=>String(s).trim().toLowerCase();
+const list=b=>Array.isArray(b.stops)?b.stops:[];
+const clock=t=>{const[h,m]=String(t).split(':').map(Number);return `${h%12||12}:${String(m).padStart(2,'0')} ${h<12?'am':'pm'}`};
+const now=()=>{const p=new Date(Date.now()+19800000);return{day:p.getUTCDay(),time:p.toISOString().slice(11,16)}};
+const runs=(d,day)=>d==='Sunday only'?day===0:d==='Monday to Saturday'?day!==0:true;
+
+function match(b,f,t){
+  const s=list(b),after=$('after').value,hits=[];
+  for(let i=0;i<s.length;i++){
+    if(f&&!norm(s[i].place).includes(f))continue;
+    if(after&&s[i].time<after)continue;
+    if(!t){hits.push([i,-1]);continue}
+    for(let j=i+1;j<s.length;j++)if(s[j].n===s[i].n&&norm(s[j].place).includes(t)){hits.push([i,j]);break}
+  }
+  hits.sort((a,c)=>s[a[0]].time.localeCompare(s[c[0]].time));
+  return hits.find(h=>s[h[0]].time>=now().time)||hits[0]||null;
+}
+let votes=[],me='';
+const key=b=>b.id+'_'+(b.v||0);
+const count=(b,t)=>votes.filter(v=>v[t]?.includes(key(b))).length;
+const mine=(b,t)=>!!votes.find(v=>v.id===me)?.[t]?.includes(key(b));
+async function vote(b,t){
+  const m=votes.find(v=>v.id===me)||{},data={ok:m.ok||[],gone:m.gone||[],run:m.run||[]},k=key(b);
+  const other={gone:'run',run:'gone'}[t];if(other)data[other]=data[other].filter(x=>x!==k);
+  data[t]=data[t].includes(k)?data[t].filter(x=>x!==k):[...data[t],k];
+  try{await db.doc('votes/'+me).set(data)}catch(e){$('status').textContent='Your answer did not save. Check your connection.'}
+}
+function card(b,hit){
+  const d=el('div','','bus');
+  d.append(el('strong',b.name),el('br'),el('small',b.days));
+  const o=el('ol');
+  list(b).forEach((s,i)=>{if(list(b).at(-1).n&&s.n!==list(b)[i-1]?.n)o.append(el('li','Trip '+(s.n+1)));const li=el('li','',hit&&hit.includes(i)?'hit':'');li.append(el('b',clock(s.time)),el('span',s.place));o.append(li)});
+  d.append(o);return d;
+}
+function render(){
+  $('places').replaceChildren(...[...new Set(buses.flatMap(b=>list(b).map(s=>s.place)))].sort().map(p=>{const o=el('option');o.value=p;return o}));
+  if(!loaded)return;
+  const f=norm($('from').value),t=norm($('to').value),n=now();
+  const found=buses.map(b=>({b,hit:match(b,f,t)})).filter(x=>x.hit)
+    .sort((a,c)=>a.b.stops[a.hit[0]].time.localeCompare(c.b.stops[c.hit[0]].time));
+  $('status').textContent=!buses.length?'No timings added yet. Add the first one in Add a bus.':found.length?`${found.length} bus trip(s) found`:'No bus listed for this search. It may not have been added yet.';
+  $('results').replaceChildren(...found.map(({b,hit})=>{
+    const c=card(b,f||t?hit:null);
+    const time=b.stops[hit[0]].time;
+    c.prepend(el('div',!runs(b.days,n.day)?'Not running today':time>=n.time?'Scheduled later today':'Already left today','note'));
+    const ed=el('button','Edit','alt');ed.onclick=()=>{edit(b);location.hash='add';$('name').focus()};c.append(ed);
+    const yes=count(b,'ok'),gone=count(b,'gone'),run=count(b,'run');
+    if(gone>=3&&gone>run)c.prepend(el('strong','Reported discontinued'));
+    c.append(el('div','Discontinued: '+gone+', still running: '+run,'note'));
+    c.append(el('div',yes>=3?'✓ Verified by '+yes+' people':'Not verified yet ('+yes+' of 3). Is this timing correct?','note'));
+    if(me){
+      const v=el('button',mine(b,'ok')?'Undo my yes':'Yes, it is correct');v.onclick=()=>vote(b,'ok');
+      const r=el('button',mine(b,'gone')?'Undo discontinued':'It is discontinued','alt');r.onclick=()=>vote(b,'gone');
+      const s=el('button',mine(b,'run')?'Undo still running':'It is still running','alt');s.onclick=()=>vote(b,'run');
+      c.append(v,r,s);
+    }
+    return c;
+  }));
+}
+async function act(fn){try{await fn()}catch(e){$('msg').textContent='That did not save. Check your connection or access and try again.';$('msg').scrollIntoView()}}
+
+const view=()=>{const add=location.hash==='#add';$('add').hidden=!add;$('find').hidden=add;$('tab-add').toggleAttribute('aria-current',add);$('tab-find').toggleAttribute('aria-current',!add)};
+window.addEventListener('hashchange',view);view();
+$('from').oninput=$('to').oninput=$('after').oninput=render;
+$('swap').onclick=()=>{[$('from').value,$('to').value]=[$('to').value,$('from').value];render()};
+$('trip').onclick=()=>{$('stops').value=$('stops').value.trim()+'\n\n';$('stops').focus()};
+$('cancel').onclick=()=>{edit();location.hash='find'};
+$('send').onclick=async()=>{
+  const say=t=>$('msg').textContent=t;
+  const trips=$('stops').value.trim().split(/\n\s*\n/).map(t=>t.split('\n').map(l=>l.trim()).filter(Boolean));
+  const stops=trips.flatMap((t,n)=>t.map(l=>{const m=l.match(/^(\d{1,2})[:.]([0-5]\d)\s*([ap]\.?m\b\.?)?[\s,–-]+(.+)$/i);if(!m)return null;let h=+m[1];if(m[3]){if(h<1||h>12)return null;h=h%12+(/p/i.test(m[3])?12:0)}return h<24?{time:String(h).padStart(2,'0')+':'+m[2],place:m[4].slice(0,60),n}:null}));
+  const name=$('name').value.trim();
+  if(!name||trips.some(t=>t.length<2)||stops.includes(null))return say('Enter the bus name and at least two lines like "07:30 Irinjalakuda".');
+  if(!stops.some(x=>/irinjalak+[uo]da|ഇരിങ്ങാലക്കുട/i.test(x.place)))return say('Include Irinjalakuda as one of the stops.');
+  if(!db)return say('The database is not connected yet.');
+  $('send').disabled=true;
+  try{
+    await db.doc('buses/'+(editing||Date.now()+Math.random().toString(36).slice(2,7))).set({name,days:$('days').value,stops,v:Date.now()});
+    edit();say('Saved.');
+  }catch(e){say('Could not save. Check your connection.')}
+  $('send').disabled=false;
+};
+
+(async()=>{
+  const c=window.claude;
+  db=c?await c.use('db'):null;
+  if(!db){$('status').textContent='The database is not connected yet. Add your Firebase config.';return}
+  const user=await c.use('user');
+  owner=!!(await user?.canEdit());
+  me=(await user?.id())||'';
+  const rows=q=>q.docs.map(d=>({...d.data(),id:d.id}));
+  const fail=()=>$('status').textContent='Could not load timings. Reload to try again.';
+  db.collection('buses').onSnapshot(q=>{buses=rows(q).filter(b=>list(b).length);loaded=true;render()},fail);
+  db.collection('votes').onSnapshot(q=>{votes=rows(q);render()},fail);
+})();
+</script>
+</body>
+</html>
